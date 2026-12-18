@@ -403,6 +403,21 @@ def inspect_pdf(archive, member, issues):
     return result
 
 
+def page_display_size(payload):
+    size = get(payload, 8)
+    if size is None:
+        return None
+    require(isinstance(size, bytes), "Invalid page display-size record")
+    dimensions = {}
+    for field, wire, value in fields(size):
+        if field in (1, 2):
+            require(wire == 5 and field not in dimensions, "Invalid page display-size field")
+            dimensions[field] = struct.unpack("<f", value)[0]
+    require(all(field in dimensions and math.isfinite(dimensions[field]) and dimensions[field] > 0
+                for field in (1, 2)), "Missing or invalid page display dimensions")
+    return {"width": dimensions[1], "height": dimensions[2]}
+
+
 def inspect(archive):
     require(any(name in archive.namelist() for name in ("schema.pb", "index.events.pb")),
             "Archive has no recognizable Goodnotes schema or event index")
@@ -445,7 +460,12 @@ def inspect(archive):
             page_records[pid] = {"page_id": pid, "document_id": text_field(get(payload, 1)),
                                  "attachment_id": aid, "attachment_member": member,
                                  "pdf_page_reference": number if isinstance(number, int) else None,
-                                 "pdf_page": pdf_page, "notebook_page": None, "layer_ids": []}
+                                 "pdf_page": pdf_page, "notebook_page": None, "layer_ids": [],
+                                 "display_size": None}
+            try:
+                page_records[pid]["display_size"] = page_display_size(payload)
+            except FormatError as exc:
+                report_issue(issues, "index.events.pb", exc, record_index=index)
         except (FormatError, UnicodeError) as exc:
             report_issue(issues, "index.events.pb", exc, record_index=index)
     bindings = []
@@ -950,6 +970,15 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     p = commands.add_parser("inspect"); p.add_argument("input"); p.add_argument("--report")
     p = commands.add_parser("extract"); p.add_argument("input"); p.add_argument("--out-dir", required=True)
+    p = commands.add_parser("render", help="Render observed TPL ink paths and resolved PDF backgrounds")
+    p.add_argument("input")
+    p.add_argument("--out-dir", required=True)
+    selection = p.add_mutually_exclusive_group()
+    selection.add_argument("--layer-id", action="append", help="Exact layer ID; repeat to select several layers")
+    selection.add_argument("--sort-key", action="append", help="Exact observed layer sort key; repeat as needed")
+    p.add_argument("--format", choices=("svg", "png", "both"), default="both")
+    p.add_argument("--scale", type=float, default=2.0, help="Raster scale; lower this for large pages")
+    p.add_argument("--ink-only", action="store_true", help="Use a white canvas instead of the PDF background")
     p = commands.add_parser("add-outlines"); p.add_argument("input"); p.add_argument("--output", required=True); p.add_argument("--reference")
     p = commands.add_parser("replace-pdf"); p.add_argument("input"); p.add_argument("pdf"); p.add_argument("--prepend", type=int, default=0); p.add_argument("--output", required=True)
     args = parser.parse_args(argv)
@@ -960,6 +989,10 @@ def main(argv=None):
                 write_json(args.report, report)
         elif args.command == "extract":
             report = extract(archive, args.out_dir)
+        elif args.command == "render":
+            from goodnotes_render import render
+            report = render(archive, args.out_dir, layer_ids=args.layer_id, sort_keys=args.sort_key,
+                            output_format=args.format, scale=args.scale, ink_only=args.ink_only)
         else:
             output = Path(args.output)
             report_path = output.with_suffix(".verification.json")
@@ -981,9 +1014,9 @@ def main(argv=None):
             write_json(report_path, report)
     summary = {k: v for k, v in report.items() if k not in (
         "entries", "preserved_members", "page_note_bindings", "recognition_candidates", "typed_text_objects",
-        "embedded_pdfs", "page_records", "native_outline_records", "decoded_stroke_objects", "unbound_notes")}
+        "embedded_pdfs", "page_records", "native_outline_records", "decoded_stroke_objects", "unbound_notes", "layers")}
     print(json.dumps(summary, ensure_ascii=False, indent=2))
-    return 0
+    return 2 if args.command == "render" and not report["layers_rendered"] else 0
 
 
 if __name__ == "__main__":

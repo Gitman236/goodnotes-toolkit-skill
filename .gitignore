@@ -5,8 +5,10 @@ __pycache__/
 *.pdf
 *.tpl
 *.png
+*.svg
 *.jpg
 *.zip
 *.json
 extracted/
+rendered/
 tmp/

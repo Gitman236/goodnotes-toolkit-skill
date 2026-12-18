@@ -1,21 +1,22 @@
 ---
 name: goodnotes-toolkit
-description: Inspect and extract .goodnotes archives, preserve editable notes while replacing a compatible PDF background, and convert embedded PDF bookmarks to Goodnotes native outlines. Use for Goodnotes file parsing, repacking, missing outlines, and handwriting recognition-cache inspection; this is not a complete renderer or handwriting OCR engine.
+description: Inspect, extract, and render observed .goodnotes ink paths and PDF backgrounds; read handwriting, compare recognition caches, preserve editable notes during compatible PDF replacement, and restore native outlines. Rendering covers the observed TPL profile. Handwriting transcription and symbol interpretation require visual review.
 license: MIT
 ---
 
 # Goodnotes Toolkit
 
-Use `scripts/goodnotes_toolkit.py` for the observed schema-35 archive profile. The skill distinguishes decoded structure, verbatim preservation, inferred field semantics, and actual Goodnotes import validation. A readable ZIP or intact PDF outline does not prove the app will show a native outline.
+Use `scripts/goodnotes_toolkit.py` for read-only inspection, extraction, and experimental ink previews. Rendering was exercised on an actual schema-31 export. Outline and background mutations require the observed schema-35 profile. The skill distinguishes decoded structure, verbatim preservation, inferred field semantics, visual preview, and actual Goodnotes import validation.
 
 ## Choose the operation
 
 - Inspect: `python scripts/goodnotes_toolkit.py inspect INPUT.goodnotes --report inspect.json`
 - Extract PDF, original layer data, typed text, and handwriting candidates: `python scripts/goodnotes_toolkit.py extract INPUT.goodnotes --out-dir extracted`
+- Render observed ink paths and their PDF background: `python scripts/goodnotes_toolkit.py render INPUT.goodnotes --out-dir rendered`
 - Add native outlines from the embedded PDF: `python scripts/goodnotes_toolkit.py add-outlines INPUT.goodnotes --output outlined.goodnotes --reference KNOWN_WORKING.goodnotes`
 - Replace a background with an otherwise identical PDF, optionally with front contents pages: `python scripts/goodnotes_toolkit.py replace-pdf INPUT.goodnotes NEW.pdf --prepend 20 --output replaced.goodnotes`
 
-Run `--help` for options. Use Python 3.10+ and install `pypdf` for PDF metadata and mutations. Native note extraction can continue if PDF metadata is unavailable. Paths are arguments, never hardcoded to one computer, title, or page count.
+Run `--help` for options. Use Python 3.10+. Install `requirements.txt` for PDF metadata and mutations, or `requirements-render.txt` for rendering PDF backgrounds and PNGs. Native note extraction can continue if PDF metadata is unavailable. An ink-only SVG can be rendered without PyMuPDF using `--ink-only --format svg`. Paths are arguments, never hardcoded to one computer, title, or page count.
 
 ## Invariants that matter
 
@@ -36,12 +37,21 @@ Check the resulting report for title count, page targets, parent references, pre
 
 After delivering a new notebook, state whether it has been imported into Goodnotes. The original outline-transfer format was confirmed working by the user, including four levels; that is evidence for this profile, not all Goodnotes versions. If the app still hides outlines, request a re-export after the user manually adds one named test outline and compare the exported events. Avoid repeated speculative repacks.
 
+## Render and understand handwriting
+
+1. Run `inspect` and read `page_records`, `page_note_bindings`, and `embedded_pdfs`. On exports that reuse the same PDF template, several distinct note layers can point to one background page. The renderer produces each layer independently. Do not invent notebook page numbers from an unverified sort-key scheme.
+2. Use the `render` command. For a few pages, repeat `--layer-id ID` or `--sort-key KEY` with exact identifiers from the inspection report. Outputs default to PNG and self-contained SVG in a new directory. Use `--format svg`, `--format png`, or `--ink-only` when useful. Lower `--scale` for large pages.
+3. Read `render.json` and check `layers_rendered`, `layers_partial`, `layers_skipped`, per-layer `background_status`, `issues`, and `typed_text_records_not_rendered`. Unsupported TPL records are reported, and empty geometry is counted separately. The output is an experimental ink preview of observed geometry, with application-visible history, other object types, and transforms still requiring validation.
+4. For the user's handwriting content, view the PNG or SVG, visually transcribe Arabic/Chinese/other text, and interpret arrows, grouping, circles, and comparisons using their spatial context. Distinguish observed marks from inferred intentions, preserve uncertainty, and use the extraction report's recognition alternatives only as supporting evidence. If available, compare an app export for tasks requiring exact current visual state.
+
+Read [render workflow](references/workflows.md#render-ink-previews) and [observed geometry](references/format.md#observed-tpl-ink-path-rendering) for the exact supported record layout and evidence.
+
 ## Handwriting and scope
 
 Read [references/format.md](references/format.md) when interpreting protobuf fields, compression, or note/search objects. Extraction emits original bytes and structured candidates; it does not claim final visible-object reconstruction. Stroke records can include historical operations. Counts of records are not counts of currently visible strokes.
 
 For notebooks without an embedded PDF, or with multiple PDFs, inspect `page_records`, `page_note_bindings`, `embedded_pdfs`, and `native_outline_records` in the report. Prefer page/layer IDs to PDF page references when joining text, strokes, and recognition groups. `notebook_page` is only populated for the observed contiguous sort-key profile. Review `unbound_notes`, `structure_issues`, and `extraction_issues` before relying on the result. Complete frames before malformed records can be recovered, with raw member bytes retained. See [report fields](references/workflows.md#inspect-and-extract).
 
-Handwriting recognition caches include alternative spellings, blank strings, line breaks, symbols, and errors. Do not concatenate the first candidate and present it as an accurate transcript. For actual transcription, render the notebook with the editable notes visible (prefer an app export), visually read it, and check amounts, debit/credit direction, equations, and arrows against the page. Do not invent an accuracy percentage without a visual ground-truth comparison.
+Handwriting recognition caches include alternative spellings, blank strings, line breaks, symbols, and errors. Do not concatenate the first candidate and present it as an accurate transcript. For actual transcription, use the experimental `render` preview when the observed TPL geometry is supported, or an app export when the exact visible state is required. Visually read the page and check amounts, debit/credit direction, equations, and arrows against the visual evidence. Do not invent an accuracy percentage without a visual ground-truth comparison.
 
 For audio, stickers, unusual images, transforms, or unknown schema versions, inspect and preserve bytes, report the unverified area, and extend only after obtaining evidence. Do not advertise full-format support.

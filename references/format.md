@@ -1,6 +1,6 @@
 # Observed archive profile
 
-This is a reverse-engineered profile, not an official Goodnotes schema. Structural parsing and byte preservation are established; some semantic names remain inferred. Mutations are restricted to `schema.pb` with protobuf field 1 = 35. That number is a schema marker, not an app-version number.
+This is a reverse-engineered profile, not an official Goodnotes schema. Structural parsing and byte preservation are established; some semantic names remain inferred. Mutations are restricted to `schema.pb` with protobuf field 1 = 35. Read-only ink rendering has additional evidence from a schema-31 export. Schema markers are not app-version numbers.
 
 ## Members
 
@@ -44,7 +44,7 @@ An observed note-file ID is the associated layer UUID with its **last byte incre
 
 Conflicting index entries or multiple layer associations to the same note member are left unresolved. Decoded records retain their original note member even when a page ID cannot be inferred, and the raw member remains available. These associations are recorded for analysis; they do not establish that an object is still visible in the notebook.
 
-In `notes/` frames, outer field 7 contained stroke objects; nested field 2 contained Apple framed LZ4. The decoded payload starts `tpl\0` (TPL serialization). The helper decompresses it and preserves `.tpl` bytes, but does not decode all pressure, width, transform, eraser, or rendering semantics.
+In `notes/` frames, outer field 7 contained stroke objects; nested field 2 contained Apple framed LZ4. The decoded payload starts `tpl\0` (TPL serialization). The extraction helper decompresses it and preserves `.tpl` bytes. The experimental renderer understands an observed outline path layout; pressure, width, transform, eraser, and history semantics are not generally decoded.
 
 Apple frame markers: `bv41` = compressed block with little-endian decoded/compressed sizes; `bv4-` = raw block; `bv4$` = terminator. The decoder retains a 64 KiB history for blocks and bounds output growth. Any bytes after the terminator are reported as trailer bytes rather than silently interpreted as part of the TPL payload.
 
@@ -54,8 +54,27 @@ Page `search/` data used field 5 for the layer ID, repeated field 6 for recognit
 
 Attachment `search/` data instead contained framed protobuf records with field 2 = global PDF page number. Its text fields may be empty. Replacement shifts these page numbers only after validating that shape.
 
+## Observed TPL ink path rendering
+
+An actual schema-31 export used several note layers referencing the same PDF page as a reusable background. Page event field 8 (fixed32 float fields 1 and 2) supplied the display dimensions. The renderer uses each layer’s actual note member and PDF attachment/page reference independently.
+
+The observed little-endian TPL outline starts with `tpl\0`, a 32-bit total payload length, a NUL-terminated format string, and a 16-bit variant value of 2. The exact outline format string is `vA(v)A(u)A(u)A(v)A(v)A(u)A(u)A(u)A(u)A(v)`. Each array begins with a 32-bit element count. `v` elements consume 16 bits; `u` elements consume 32 bits and the geometry arrays are interpreted as float32 coordinates. The following **zero-based array indices** are used for the preview:
+
+| Index | Observed or inferred interpretation |
+| --- | --- |
+| 3 | Counts of operations in path parts. Their sum equals the number of commands. |
+| 4 | Operation codes; `0` consumes a move point and `2` consumes six float32 cubic Bézier coordinates. `1` is supported only as an inferred line command when exactly two coordinates per operation are available. |
+| 5, 6, 7 | Move, line, and cubic coordinate arrays. Counts must exactly match operations. The line array was empty in the tested real samples. |
+| Other | Length-checked, with semantics left unresolved. |
+
+Code `6` consumes no coordinates. Treating it as an SVG close command at every occurrence caused visible gaps in the preview. In the observed samples, following cubic control points usually continued from the preceding endpoint. The tested implementation therefore preserves continuity at these markers and closes each filled subpath at the next move or end. This is an empirically useful rendering interpretation. The underlying code-6 semantics remain unconfirmed. Stroke nested field 4 contains observed RGBA float32 channels 1–4, each in the range [0, 1].
+
+An alternate TPL format `vuA(v)A(S(uu))A(S(uuuu))vA(f)` was observed only with empty geometry arrays and matching scalar values. The renderer reports that exact empty record separately. Unsupported shapes, malformed lengths, inconsistent command counts, and invalid colors produce per-record errors. Typed-text field 21 remains extractable but is not drawn. The renderer does not infer missing transforms, history/deletion state, or the meaning of user-drawn symbols from geometry alone.
+
 ## Evidence and limits
 
 The first replacement notebook had 368 body pages plus 20 inserted contents pages, with hand ink reported intact by the user. Explicitly writing the 837 PDF bookmarks as native outline events was then reported working. A re-exported notebook changed document/page/layer UUIDs; transfer remapped all references onto that notebook, preserving 22 nonempty note files.
 
 Inspection of that sample decompressed 1,977 stroke records and read 395 recognition groups spanning 21 PDF pages. These counts are observations, not constants or accuracy measurements. There was no visual transcription ground truth. No sample notebooks or their text are bundled in this repository.
+
+The schema-31 rendering validation sampled three real note layers. All 1,144 stroke payloads decompressed, 877 had nonempty renderable paths, and 267 had empty observed geometry. The standard renderer produced the same pixels as the visually reviewed standalone prototype for all three previews, with no decode issues in those samples. This verifies reproducibility of the experimental preview. Exact agreement with the application, other schema versions, and automatic handwriting transcription accuracy remain unverified.
