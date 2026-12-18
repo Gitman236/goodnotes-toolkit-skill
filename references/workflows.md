@@ -2,9 +2,45 @@
 
 ## Inspect and extract
 
-`inspect` reports members, schema, event counts, distinct outlines, PDF attachments/bookmarks, page/layer bindings, and note-file associations. Read-only inspection can report unknown event kinds; unsupported mutation layouts are not guessed.
+`inspect INPUT.goodnotes --report inspect.json` reports members, schema, event counts, native outline records, PDF attachments/bookmarks, page/layer bindings, and note-file associations. The JSON report distinguishes an embedded PDF page reference from a notebook page ordinal and can inspect zero or multiple embedded PDFs.
 
-`extract` writes all original members under `raw/`, recognized PDFs under `pdf/`, and decoded stroke blobs under `decoded-strokes/`. Its JSON report includes typed-text objects, recognition candidates, decompression issues, and trailer sizes. Use a new directory. Real extracted content stays outside the published skill.
+`extract INPUT.goodnotes --out-dir extracted` writes all original members under `raw/`, recognized PDFs under `pdf/`, and decoded stroke blobs under `decoded-strokes/`. Use a new directory. Real extracted content stays outside the published skill.
+
+Key fields in the inspection and extraction reports:
+
+| Field | Interpretation |
+| --- | --- |
+| `embedded_pdfs` | Individual PDF member paths, page counts and bookmark entries when readable. |
+| `page_records`, `page_note_bindings` | Observed page IDs, display size (when the float fields are available), layer IDs, logical attachment IDs (on page records), embedded member paths and note-member associations. |
+| `pdf_page_reference`, `pdf_page` | Observed event field 5 and its interpreted PDF page when linked to a recognized PDF. Pair PDF page numbers with `attachment_member`. |
+| `notebook_page` | One-based order derived only for schema 35 with one layer per page, one document ID and the exact contiguous `4HRndNNN` sort-key sequence. Otherwise null. |
+| `native_outline_records` | Latest outline record by file order, with title, item and parent IDs and destination. Visibility and CRDT state remain unresolved. |
+| `unbound_notes`, `structure_issues` | Note files without unambiguous associations and structural problems in the indexes, events or PDF metadata. |
+| `typed_text_objects`, `decoded_stroke_objects`, `recognition_candidates` | Decoded objects with source record/field indexes, member, and available page/layer identity. Stroke entries link to distinct TPL files relative to the extraction directory. |
+| `unknown_note_field_counts`, `extraction_issues` | Unknown note field numbers and recoverable note/frame decoding errors, while original bytes remain under `raw/`. |
+
+The legacy `page_mapping_verified` flag is true only when the complete single-PDF page/layer map can be validated. Missing PDF metadata or pypdf does not prevent native record extraction. In a malformed length-prefixed stream, recovery stops at the first untrustworthy frame boundary. Independent valid frames and objects are processed even when another object cannot be decoded. ZIP-level corruption is still an error.
+
+## Render ink previews
+
+```sh
+python -m pip install -r requirements-render.txt
+python scripts/goodnotes_toolkit.py inspect notebook.goodnotes --report inspect.json
+python scripts/goodnotes_toolkit.py render notebook.goodnotes --out-dir rendered
+python scripts/goodnotes_toolkit.py render notebook.goodnotes --sort-key KEY --format png --out-dir sampled
+```
+
+`render` reads the archive without modifying it and writes independent previews for note-layer bindings. It uses page event field 8 for display dimensions, decompresses observed TPL outline records, and draws filled vector paths with the RGBA color stored in the stroke. A resolved PDF template is rasterized at the requested scale and embedded under the ink. SVG output is self-contained. PyMuPDF is optional for basic inspection/extraction and is required to render PDF backgrounds or PNG files. Running `--format svg --ink-only` needs only the native record decoder.
+
+Select exact `--layer-id ID` or `--sort-key KEY` values from `inspect.json`. Repeat the same selection option for several layers, or omit it for all available layers. Multiple layers can reuse one PDF template page. Their output files stay separate, and unidentified notebook order is not fabricated. An unresolved note member or display size skips that layer. A missing or unreadable attached PDF is recorded and a white canvas can be used for the experimental ink preview. Use `--ink-only` for an intentional white background. Lower `--scale` if the 32-million-pixel limit is reached.
+
+`render.json` contains:
+
+- `schema_marker`, `observed_rendering_evidence_schema`, `selected_layers`, `layers_rendered`, `layers_partial`, and `layers_skipped`.
+- Per-layer identity, display size, `background_status`, output `files`, `decoded_stroke_records`, `rendered_nonempty_paths`, `empty_geometry_records`, `tpl_formats`, `colors`, `note_field_counts`, `typed_text_records_not_rendered`, and `issues`.
+- False flags for complete-format support, final visible-state reconstruction, and comparison with the Goodnotes app. A layer with typed text or decoding errors is reported as partial. Uninterpreted note metadata and object types may remain even on a rendered layer. If no layer produces an output, the command writes its report and exits with status 2.
+
+Open the rendered image to read handwriting and interpret spatial annotations. Compare native recognition-cache candidates from `extract` with the visual reading. The renderer does not perform OCR, reconstruct all application history/state, or render typed text, audio, stickers, and all special objects. Include only synthetic data and generic code in public contributions.
 
 ## Restore native outlines
 
