@@ -36,9 +36,13 @@ Registers are usually protobuf field 1 (value, optional) and field 2 (revision s
 
 Original outline event history can contain repeated item IDs. For example, 164 events represented 134 unique item IDs in one notebook. Count and analyze unique items separately from history. A latest-by-file-order map is useful for the observed export profile; it is not a universal CRDT merge algorithm.
 
+The read-only reports use the last observed page, layer, and outline record for each ID. They link a PDF page reference to its actual attachment member using the attachment index. They can retain the stable IDs independently of whether a PDF exists or its page count is readable. A notebook ordinal is derived only for the exact contiguous schema-35 layer-key pattern with one layer per page and a common document ID. The possible semantics of other sort keys, template pages, and multi-layer ordering remain open. Strict single-PDF mapping is still required for mutation.
+
 ## Notes and compression
 
 An observed note-file ID is the associated layer UUID with its **last byte incremented modulo 256 without carry**. One `...FF` layer became a `...00` note ID. This is a sample-derived association, not a universal UUID rule. The helper tests whether the ID exists in the actual note index; it does not force this association during read-only extraction.
+
+Conflicting index entries or multiple layer associations to the same note member are left unresolved. Decoded records retain their original note member even when a page ID cannot be inferred, and the raw member remains available. These associations are recorded for analysis; they do not establish that an object is still visible in the notebook.
 
 In `notes/` frames, outer field 7 contained stroke objects; nested field 2 contained Apple framed LZ4. The decoded payload starts `tpl\0` (TPL serialization). The helper decompresses it and preserves `.tpl` bytes, but does not decode all pressure, width, transform, eraser, or rendering semantics.
 

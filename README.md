@@ -4,7 +4,7 @@
 
 A reusable Codex skill for `.goodnotes` archive inspection, local extraction, safe PDF-background replacement, and explicit conversion of PDF bookmarks into editable Goodnotes native outlines.
 
-It can extract typed text, stroke payloads, and handwriting recognition candidates. It is not a complete format interpreter, precise ink renderer, or handwriting transcription engine.
+Read-only inspection and extraction handle the observed page, layer, and note records independently of embedded PDFs. This allows plain notebooks and notebooks with multiple PDFs to retain page and attachment identifiers in their reports. The extractor preserves every raw member, decodes typed text and stroke payloads, and returns grouped handwriting recognition candidates. It records unknown fields and recoverable decoding errors. Rendering, recognition accuracy, and final visible-object reconstruction remain unverified.
 
 The native-outline event shape and four-level nesting were confirmed working by the user on an observed schema-35 notebook. Other files still require structural checks and an app import test. See [SKILL.md](SKILL.md), [format notes](references/format.md), and [workflows](references/workflows.md).
 
@@ -16,9 +16,12 @@ Clone this repository, then copy its skill files into `~/.codex/skills/goodnotes
 python -m pip install -r requirements.txt
 python scripts/goodnotes_toolkit.py --help
 python scripts/goodnotes_toolkit.py inspect notebook.goodnotes --report inspect.json
+python scripts/goodnotes_toolkit.py extract notebook.goodnotes --out-dir extracted
 python scripts/goodnotes_toolkit.py add-outlines notebook.goodnotes --reference working.goodnotes --output outlined.goodnotes
 python -m unittest discover -s tests -v
 ```
+
+`extraction.json` links decoded items to page and layer IDs, the embedded PDF member and its page reference when available, and the observed notebook order when it can be resolved. See [report fields and workflows](references/workflows.md#inspect-and-extract) for how to interpret unresolved associations. The write operations still require the validated single-PDF profile.
 
 Invoke in Codex: `Use $goodnotes-toolkit to restore this notebook's PDF bookmarks as native outlines while preserving my notes.`
 

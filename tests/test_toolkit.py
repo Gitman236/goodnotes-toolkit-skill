@@ -1,8 +1,10 @@
 """Synthetic archives only: no real notebooks, textbooks, titles, or ink fixtures."""
 from pathlib import Path
+import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import io
 import struct
 import zipfile
@@ -77,6 +79,22 @@ def make_archive(path, pdf_data=None):
             out.writestr(name, data)
 
 
+def archive_members(path):
+    with gn.open_archive(path) as archive:
+        return {name: archive.read(name) for name in archive.namelist()}
+
+
+def write_archive(path, members):
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+    return path
+
+
+def apple_raw(data):
+    return b"bv4-" + struct.pack("<I", len(data)) + data + b"bv4$"
+
+
 class WireTests(unittest.TestCase):
     def test_unknown_and_noncanonical_field_bytes_preserved(self):
         data = b"\x08\x81\x00" + gn.encode([(888, 2, b"unknown"), (2, 0, 5)])
@@ -98,6 +116,16 @@ class WireTests(unittest.TestCase):
         self.assertEqual(gn.unpack_apple(data), (b"abcdabcdX", 4))
         with self.assertRaises(gn.FormatError): gn.unpack_apple(data, limit=8)
         with self.assertRaises(gn.FormatError): gn.lz4_block(b"\x00\x00\x00")
+
+    def test_lz4_long_overlapping_match_and_nonoverlapping_match(self):
+        self.assertEqual(gn.lz4_block(b"\x36abc\x03\x00"), b"abcabcabcabca")
+        self.assertEqual(gn.lz4_block(b"\x60abcdef\x06\x00"), b"abcdefabcd")
+        count = 1_000_000
+        extensions, tail = divmod(count - 19, 255)
+        compressed = b"\x1fX\x01\x00" + b"\xff" * extensions + bytes([tail])
+        self.assertEqual(gn.lz4_block(compressed), b"X" * (count + 1))
+        with self.assertRaises(gn.FormatError):
+            gn.lz4_block(compressed, limit=count)
 
 
 class ArchiveTests(unittest.TestCase):
@@ -170,6 +198,134 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(len(report["typed_text_objects"]), 2)
         self.assertEqual(report["typed_text_objects"][0]["text"], "Synthetic typed text")
         self.assertEqual((self.root / "extracted/raw/thumbnail.jpg").read_bytes(), b"opaque-preview-preserved")
+        self.assertTrue(report["page_mapping_verified"])
+        self.assertEqual(report["typed_text_objects"][0]["notebook_page"], 1)
+        self.assertEqual(report["native_outline_records"][0]["title"], "Legacy Example")
+
+    def test_notebook_without_pdf_keeps_page_and_note_identity(self):
+        members = archive_members(self.source)
+        events, layers = [], []
+        for record in gn.frames(members["index.events.pb"]):
+            kind = gn.kind(record)
+            payload = gn.body(record)
+            if kind == 6:
+                continue
+            if kind == 2:
+                payload = gn.encode([(f, w, v) for f, w, v in gn.fields(payload) if f not in (4, 5)])
+                record = gn.put(record, 2, payload)
+            if kind == 54:
+                layers.append(gn.get(payload, 2))
+            events.append(record)
+        members["index.events.pb"] = gn.framed(events)
+        members["index.attachments.pb"] = b""
+        members = {name: data for name, data in members.items() if not name.startswith("attachments/")}
+        cache_name = "search/" + gn.uid().decode()
+        alternatives = ["قَلَم", "قلم", ""]
+        groups = gn.encode([(3, 2, alternatives[0].encode()), (3, 2, b"\xff")]
+                           + [(3, 2, text.encode()) for text in alternatives[1:]])
+        members[cache_name] = gn.encode([(5, 2, layers[0]), (6, 2, groups)])
+        source = write_archive(self.root / "plain.goodnotes", members)
+        with gn.open_archive(source) as archive:
+            report = gn.extract(archive, self.root / "plain")
+        self.assertFalse(report["page_mapping_verified"])
+        self.assertEqual(report["embedded_pdfs"], [])
+        self.assertEqual(len(report["page_records"]), 2)
+        self.assertEqual(report["unbound_notes"], [])
+        typed = report["typed_text_objects"][0]
+        recognized = report["recognition_candidates"][0]
+        self.assertIsNone(typed["pdf_page"])
+        self.assertEqual(typed["notebook_page"], 1)
+        self.assertEqual(typed["page_id"], recognized["page_id"])
+        self.assertEqual(recognized["candidates"], alternatives)
+        self.assertEqual(report["extraction_issues"][0]["candidate_index"], 1)
+
+    def test_multiple_pdfs_are_distinguished_even_with_same_pdf_page(self):
+        members = archive_members(self.source)
+        aid = gn.uid()
+        member = "attachments/" + gn.uid().decode()
+        members[member] = synthetic_pdf(pages=1)
+        members["index.attachments.pb"] += gn.framed([gn.encode([(1, 2, aid), (2, 2, member.encode())])])
+        updated = []
+        for record in gn.frames(members["index.events.pb"]):
+            if gn.kind(record) == 2 and gn.get(gn.body(record), 5) == 2:
+                record = gn.put(record, 2, gn.put(gn.put(gn.body(record), 4, aid), 5, 1))
+            updated.append(record)
+            if gn.kind(record) == 6:
+                attachment = gn.body(record)
+                attachment = gn.put(gn.put(attachment, 1, aid), 2, member.split("/")[-1].encode())
+                attachment = gn.put(gn.put(attachment, 5, len(members[member])), 11, gn.uid())
+                attachment = gn.putpath(attachment, [12, 2], 1)
+                updated.append(event(6, aid, attachment))
+        members["index.events.pb"] = gn.framed(updated)
+        source = write_archive(self.root / "multi.goodnotes", members)
+        with gn.open_archive(source) as archive:
+            report = gn.extract(archive, self.root / "multi")
+            with self.assertRaises(gn.FormatError):
+                gn.add_outline_data(archive)
+        self.assertEqual(len(report["embedded_pdfs"]), 2)
+        self.assertEqual([row["pdf_page"] for row in report["page_note_bindings"]], [1, 1])
+        self.assertEqual([row["notebook_page"] for row in report["page_note_bindings"]], [1, 2])
+        self.assertEqual(len({obj["attachment_member"] for obj in report["typed_text_objects"]}), 2)
+        self.assertEqual(len(list((self.root / "multi/pdf").glob("*.pdf"))), 2)
+
+    def test_unreadable_pdf_does_not_prevent_raw_and_note_extraction(self):
+        members = archive_members(self.source)
+        member = next(name for name in members if name.startswith("attachments/"))
+        members[member] = b"%PDF-damaged"
+        source = write_archive(self.root / "damaged-pdf.goodnotes", members)
+        with gn.open_archive(source) as archive:
+            report = gn.extract(archive, self.root / "damaged-pdf")
+        self.assertIsNone(report["pdf_pages"])
+        self.assertFalse(report["page_mapping_verified"])
+        self.assertEqual(len(report["typed_text_objects"]), 2)
+        self.assertTrue(any(issue["member"] == member for issue in report["structure_issues"]))
+        self.assertEqual((self.root / "damaged-pdf/raw" / member).read_bytes(), b"%PDF-damaged")
+
+    def test_missing_pdf_dependency_does_not_prevent_native_extraction(self):
+        with patch.dict(sys.modules, {"pypdf.errors": None}), gn.open_archive(self.source) as archive:
+            report = gn.extract(archive, self.root / "no-pypdf")
+        self.assertIsNone(report["pdf_pages"])
+        self.assertFalse(report["page_mapping_verified"])
+        self.assertEqual(len(report["typed_text_objects"]), 2)
+        self.assertEqual(report["typed_text_objects"][0]["notebook_page"], 1)
+
+    def test_damaged_frames_and_objects_do_not_hide_other_records(self):
+        members = archive_members(self.source)
+        member = next(name for name in members if name.startswith("notes/"))
+        stroke_a = b"tpl\0synthetic-one"
+        stroke_b = b"tpl\0synthetic-two"
+        damaged_object = gn.encode([(7, 2, gn.encode([(2, 2, b"invalid frame")]))])
+        valid_objects = gn.encode([(7, 2, gn.encode([(2, 2, apple_raw(stroke))])) for stroke in (stroke_a, stroke_b)])
+        # A damaged object in the same message and malformed frame between valid frames.
+        members[member] = gn.framed([damaged_object + valid_objects, b"\x00"]) + members[member] + b"\x80"
+        members["index.events.pb"] += gn.framed([b"\x00"]) + b"\x80"
+        members["schema.pb"] += gn.encode([(900, 2, b"\xff")])
+        source = write_archive(self.root / "damaged.goodnotes", members)
+        with gn.open_archive(source) as archive:
+            report = gn.extract(archive, self.root / "damaged")
+        self.assertFalse(report["page_mapping_verified"])
+        self.assertEqual(report["decoded_stroke_records"], 2)
+        self.assertEqual(len(report["extraction_issues"]), 3)
+        self.assertEqual(len(report["structure_issues"]), 2)
+        self.assertEqual(len(report["typed_text_objects"]), 2)
+        self.assertEqual(report["schema_fields"][-1][2], {"hex": "ff"})
+        for obj, payload in zip(report["decoded_stroke_objects"], (stroke_a, stroke_b)):
+            self.assertEqual((self.root / "damaged" / obj["path"]).read_bytes(), payload)
+        self.assertEqual((self.root / "damaged/raw" / member).read_bytes(), members[member])
+        self.assertEqual(json.loads((self.root / "damaged/extraction.json").read_text(encoding="utf-8"))["decoded_stroke_records"], 2)
+
+    def test_unresolved_note_bindings_are_reported_without_guessing(self):
+        members = archive_members(self.source)
+        records = gn.frames(members["index.notes.pb"])
+        first = gn.get(records[0], 1)
+        other_path = gn.get(records[1], 2)
+        members["index.notes.pb"] += gn.framed([gn.encode([(1, 2, first), (2, 2, other_path)])])
+        source = write_archive(self.root / "ambiguous.goodnotes", members)
+        with gn.open_archive(source) as archive:
+            report = gn.extract(archive, self.root / "ambiguous")
+        self.assertEqual(len(report["unbound_notes"]), 1)
+        self.assertIsNone(report["typed_text_objects"][0]["page_id"])
+        self.assertEqual(len(report["structure_issues"]), 1)
 
     def test_output_collision_and_unsafe_member_refused(self):
         before = gn.digest_file(self.source)
@@ -178,6 +334,14 @@ class ArchiveTests(unittest.TestCase):
         evil = self.root / "evil.goodnotes"
         with zipfile.ZipFile(evil, "w") as z: z.writestr("../outside", b"no")
         with self.assertRaises(gn.FormatError): gn.open_archive(evil)
+
+    def test_portable_extraction_rejects_path_aliases_and_file_directory_conflicts(self):
+        for index, names in enumerate((("notes/x", "notes/X"), ("notes/x", "notes/x/y"),
+                                       ("notes/./x",), ("notes/x.",), ("notes/CON.txt",))):
+            with self.subTest(names=names):
+                path = write_archive(self.root / f"unsafe-{index}.goodnotes", {name: b"" for name in names})
+                with self.assertRaises(gn.FormatError):
+                    gn.open_archive(path)
 
 
 if __name__ == "__main__":

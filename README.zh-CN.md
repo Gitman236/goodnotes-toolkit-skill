@@ -4,7 +4,7 @@
 
 一个可复用的 Codex 技能，用于检查和提取 `.goodnotes` 文件、保留可编辑笔记并替换兼容的 PDF 底稿，以及将 PDF 书签转换为 Goodnotes 原生大纲。
 
-它还可以提取输入文字、笔画数据和手写识别候选。它不是完整格式解释器、精确笔画渲染器或准确的手写转录工具。
+只读解析独立处理已知的页面、图层与笔记记录，可为无 PDF 底稿或含多份嵌入 PDF 的笔记保留页面和附件标识。工具保留原始文件，提取键盘输入文字、解压笔画数据、按组提取手写识别候选，并记录未知字段及可恢复的解码错误。精确笔画渲染、可见对象最终状态和手写转录准确率仍需验证。
 
 原生大纲记录格式和四级层次已在一个 schema-35 笔记文件上由使用者确认导入有效。其他文件仍需进行结构核验，并在 Goodnotes 内实际导入检查。详见 [技能说明](SKILL.md)、[格式说明](references/format.md)和[操作流程](references/workflows.md)。
 
@@ -16,9 +16,12 @@
 python -m pip install -r requirements.txt
 python scripts/goodnotes_toolkit.py --help
 python scripts/goodnotes_toolkit.py inspect notebook.goodnotes --report inspect.json
+python scripts/goodnotes_toolkit.py extract notebook.goodnotes --out-dir extracted
 python scripts/goodnotes_toolkit.py add-outlines notebook.goodnotes --reference working.goodnotes --output outlined.goodnotes
 python -m unittest discover -s tests -v
 ```
+
+`extraction.json` 记录每个已解析对象的页面与图层 ID、对应 PDF 附件和页码引用，以及可确定的笔记本页序。无法确认的关联保留为空值，详见[报告字段与操作流程](references/workflows.md#inspect-and-extract)。写入操作仍限于已验证的单 PDF 格式。
 
 在 Codex 中调用：`使用 $goodnotes-toolkit，将这份笔记的 PDF 书签转换为原生大纲，并保留我的笔记。`
 

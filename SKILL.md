@@ -15,7 +15,7 @@ Use `scripts/goodnotes_toolkit.py` for the observed schema-35 archive profile. T
 - Add native outlines from the embedded PDF: `python scripts/goodnotes_toolkit.py add-outlines INPUT.goodnotes --output outlined.goodnotes --reference KNOWN_WORKING.goodnotes`
 - Replace a background with an otherwise identical PDF, optionally with front contents pages: `python scripts/goodnotes_toolkit.py replace-pdf INPUT.goodnotes NEW.pdf --prepend 20 --output replaced.goodnotes`
 
-Run `--help` for options. Python 3.10+ and `pypdf` are required; inspect/extract do not render a PDF. Locate a usable interpreter and install the dependency only if needed. Paths are arguments, never hardcoded to one computer, title, or page count.
+Run `--help` for options. Use Python 3.10+ and install `pypdf` for PDF metadata and mutations. Native note extraction can continue if PDF metadata is unavailable. Paths are arguments, never hardcoded to one computer, title, or page count.
 
 ## Invariants that matter
 
@@ -39,6 +39,8 @@ After delivering a new notebook, state whether it has been imported into Goodnot
 ## Handwriting and scope
 
 Read [references/format.md](references/format.md) when interpreting protobuf fields, compression, or note/search objects. Extraction emits original bytes and structured candidates; it does not claim final visible-object reconstruction. Stroke records can include historical operations. Counts of records are not counts of currently visible strokes.
+
+For notebooks without an embedded PDF, or with multiple PDFs, inspect `page_records`, `page_note_bindings`, `embedded_pdfs`, and `native_outline_records` in the report. Prefer page/layer IDs to PDF page references when joining text, strokes, and recognition groups. `notebook_page` is only populated for the observed contiguous sort-key profile. Review `unbound_notes`, `structure_issues`, and `extraction_issues` before relying on the result. Complete frames before malformed records can be recovered, with raw member bytes retained. See [report fields](references/workflows.md#inspect-and-extract).
 
 Handwriting recognition caches include alternative spellings, blank strings, line breaks, symbols, and errors. Do not concatenate the first candidate and present it as an accurate transcript. For actual transcription, render the notebook with the editable notes visible (prefer an app export), visually read it, and check amounts, debit/credit direction, equations, and arrows against the page. Do not invent an accuracy percentage without a visual ground-truth comparison.
 
